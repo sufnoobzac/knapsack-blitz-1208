@@ -6,16 +6,36 @@ def _pair_ints(line: bytes) -> tuple[int, int]:
     return int(line[:sp]), int(line[sp + 1 :])
 
 
-def solve_capacity(pw: list[int], pv: list[int], W: int, *, _alt: bool = False) -> int:
-    n = len(pw)
-    if not n:
-        return 0
-    if n * W > 2_000_000:
-        if _alt:
-            raise ValueError("capacity DP too large")
-        return solve_value(pw, pv, W, _alt=True)
+def _lane_bits(max_value: int) -> int:
+    """Bits per DP lane: value fits in B-1 bits, top bit is guard."""
+    need = max(1, max_value.bit_length())
+    return max(16, (need + 1 + 7) & ~7)
+
+
+def _swar_ones(W: int, B: int) -> int:
+    return ((1 << ((W + 1) * B)) - 1) // ((1 << B) - 1)
+
+
+def _swar_lane_max(D: int, S: int, B: int, H: int, LANEMASK: int, VALMASK: int) -> int:
+    T = ((D | H) - S) & H
+    M = T - (T >> (B - 1))
+    return ((D & M) | (S & ~M)) & LANEMASK & VALMASK
+
+
+def _swar_build(W: int, B: int) -> tuple[int, int, int, list[int], int]:
+    ONES = _swar_ones(W, B)
+    H = ONES << (B - 1)
+    LANEMASK = (1 << ((W + 1) * B)) - 1
+    VALMASK = LANEMASK & ~H
+    ones_from = [((ONES >> (w * B)) << (w * B)) & LANEMASK for w in range(W + 1)]
+    lane_value_mask = (1 << (B - 1)) - 1
+    return H, LANEMASK, VALMASK, ones_from, lane_value_mask
+
+
+def solve_capacity_list(pw: list[int], pv: list[int], W: int) -> int:
     dp = [0] * (W + 1)
     best = 0
+    n = len(pw)
     for i in range(n):
         w = pw[i]
         v = pv[i]
@@ -27,6 +47,43 @@ def solve_capacity(pw: list[int], pv: list[int], W: int, *, _alt: bool = False) 
                 if nv > best:
                     best = nv
     return best
+
+
+def solve_capacity_swar(pw: list[int], pv: list[int], W: int, max_value: int) -> int:
+    B = _lane_bits(max_value)
+    H, LANEMASK, VALMASK, ones_from, lane_value_mask = _swar_build(W, B)
+    D = 0
+    for w, v in zip(pw, pv, strict=False):
+        S = ((D << (w * B)) + v * ones_from[w]) & LANEMASK
+        D = _swar_lane_max(D, S, B, H, LANEMASK, VALMASK)
+    return (D >> (W * B)) & lane_value_mask
+
+
+def _use_capacity_swar(n: int, W: int, max_value: int) -> bool:
+    B = _lane_bits(max_value)
+    packed_bits = (W + 1) * B
+    if packed_bits > 1 << 20:
+        return False
+    if n * W < 2500 and packed_bits >= 1 << 14:
+        return False
+    return True
+
+
+def solve_capacity(
+    pw: list[int], pv: list[int], W: int, *, max_value: int | None = None, _alt: bool = False
+) -> int:
+    n = len(pw)
+    if not n:
+        return 0
+    if n * W > 2_000_000:
+        if _alt:
+            raise ValueError("capacity DP too large")
+        return solve_value(pw, pv, W, _alt=True)
+    if max_value is None:
+        max_value = sum(pv)
+    if _use_capacity_swar(n, W, max_value):
+        return solve_capacity_swar(pw, pv, W, max_value)
+    return solve_capacity_list(pw, pv, W)
 
 
 def solve_value(pw: list[int], pv: list[int], W: int, *, _alt: bool = False) -> int:
@@ -170,7 +227,7 @@ def solve_usable(pw: list[int], pv: list[int], W: int, sw: int, sv: int) -> int:
         if sw <= W:
             return sv
     if n * W <= 2_000_000:
-        return solve_capacity(pw, pv, W)
+        return solve_capacity(pw, pv, W, max_value=sv)
     if n * sv <= 2_000_000:
         return solve_value(pw, pv, W)
     if n <= 30:
