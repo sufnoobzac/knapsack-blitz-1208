@@ -173,7 +173,10 @@ def main() -> None:
         data = f.read()
     answers = solve_batch(data)
     with open(os.path.join(outdir, out_name), "wb") as f:
-        f.write("\n".join(str(a) for a in answers).encode("ascii"))
+        body = "\n".join(str(a) for a in answers)
+        if body:
+            body += "\n"
+        f.write(body.encode("ascii"))
 
 
 if __name__ == "__main__":
