@@ -1,7 +1,6 @@
 """Exact 0/1 knapsack batch solver for make.fun Knapsack Blitz."""
 import os
 
-
 def _pair_ints(line: bytes) -> tuple[int, int]:
     sp = line.find(32)
     return int(line[:sp]), int(line[sp + 1 :])
@@ -21,8 +20,7 @@ def solve_capacity(pw: list[int], pv: list[int], W: int, *, _alt: bool = False) 
         w = pw[i]
         v = pv[i]
         d = dp
-        wc = W
-        for c in range(wc, w - 1, -1):
+        for c in range(W, w - 1, -1):
             nv = d[c - w] + v
             if nv > d[c]:
                 d[c] = nv
@@ -53,6 +51,35 @@ def solve_value(pw: list[int], pv: list[int], W: int, *, _alt: bool = False) -> 
     return 0
 
 
+def _needs_topk_prune(pw: list[int], W: int) -> bool:
+    counts: dict[int, int] = {}
+    for w in pw:
+        c = counts.get(w, 0) + 1
+        if c > W // w:
+            return True
+        counts[w] = c
+    return False
+
+
+def _prune_topk(pw: list[int], pv: list[int], W: int) -> tuple[list[int], list[int]]:
+    from collections import defaultdict
+
+    groups: dict[int, list[int]] = defaultdict(list)
+    for w, v in zip(pw, pv, strict=False):
+        groups[w].append(v)
+    npw: list[int] = []
+    npv: list[int] = []
+    for w, vs in groups.items():
+        k = W // w
+        if k <= 0:
+            continue
+        vs.sort(reverse=True)
+        for v in vs[:k]:
+            npw.append(w)
+            npv.append(v)
+    return npw, npv
+
+
 def _enumerate_half(items: list[tuple[int, int]]) -> list[tuple[int, int]]:
     pairs: list[tuple[int, int]] = [(0, 0)]
     for w, v in items:
@@ -61,6 +88,17 @@ def _enumerate_half(items: list[tuple[int, int]]) -> list[tuple[int, int]]:
             pw, pv = pairs[i]
             pairs.append((pw + w, pv + v))
     return pairs
+
+
+def _pareto_pairs(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    pairs.sort()
+    out: list[tuple[int, int]] = []
+    best_v = -1
+    for w, v in pairs:
+        if v > best_v:
+            out.append((w, v))
+            best_v = v
+    return out
 
 
 def solve_bruteforce(pw: list[int], pv: list[int], W: int) -> int:
@@ -89,9 +127,8 @@ def solve_mitm(pw: list[int], pv: list[int], W: int) -> int:
         return 0
     items = list(zip(pw, pv, strict=False))
     mid = n // 2
-    left = _enumerate_half(items[:mid])
-    right = _enumerate_half(items[mid:])
-    right.sort()
+    left = _pareto_pairs(_enumerate_half(items[:mid]))
+    right = _pareto_pairs(_enumerate_half(items[mid:]))
     rw = [r[0] for r in right]
     pref: list[int] = []
     best_v = 0
@@ -120,6 +157,18 @@ def solve_usable(pw: list[int], pv: list[int], W: int, sw: int, sv: int) -> int:
         return 0
     if sw <= W:
         return sv
+    if _needs_topk_prune(pw, W):
+        pw, pv = _prune_topk(pw, pv, W)
+        n = len(pw)
+        if not n:
+            return 0
+        sw = 0
+        sv = 0
+        for w, v in zip(pw, pv, strict=False):
+            sw += w
+            sv += v
+        if sw <= W:
+            return sv
     if n * W <= 2_000_000:
         return solve_capacity(pw, pv, W)
     if n * sv <= 2_000_000:
@@ -172,11 +221,14 @@ def main() -> None:
     with open(os.path.join(indir, in_name), "rb") as f:
         data = f.read()
     answers = solve_batch(data)
+    out = bytearray()
+    for i, a in enumerate(answers):
+        if i:
+            out.append(10)
+        out.extend(f"{a}".encode("ascii"))
+    out.append(10)
     with open(os.path.join(outdir, out_name), "wb") as f:
-        body = "\n".join(str(a) for a in answers)
-        if body:
-            body += "\n"
-        f.write(body.encode("ascii"))
+        f.write(out)
 
 
 if __name__ == "__main__":
